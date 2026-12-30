@@ -1,0 +1,797 @@
+// Tetragon (Game Changer v3) — Complete Prisma Schema for Neon Postgres
+// Covers Phases 0–4: Auth, Game Engine, Matchmaking, Glicko-2, Gauntlets, Clans,
+// Line Coins Ledger, Cosmetics, Power-Ups, Territory Map, Audit Log, Anti-Cheat,
+// Compliance/Geo-Attestation, Super Admin Jurisdiction Control, Real-Money Escrow,
+// Tournaments, Payouts, AML/SAR, and Regulatory Reporting.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// =========================================================================
+// Phase 0 & 2: Identity, Sessions & Auth
+// =========================================================================
+
+model Account {
+  id                     String    @id @default(cuid())
+  email                  String    @unique
+  phone                  String    @default("")
+  displayName            String
+  passwordHash           String
+  role                   String    @default("PLAYER") // PLAYER | ADMIN | SUPER_ADMIN
+  enabled                Boolean   @default(true)
+  provider               String    @default("EMAIL")
+  locale                 String    @default("en-ET")
+  deviceId               String?
+  ipHash                 String?
+  countryCode            String?
+  regionCode             String?
+  geoVerifiedAt          DateTime?
+  geoMatchStatus         String    @default("UNVERIFIED") // VERIFIED | MISMATCH | UNVERIFIED
+  refreshTokenVersion    Int       @default(0)
+  banned                 Boolean   @default(false)
+  kycStatus              String    @default("NONE") // NONE | PENDING | APPROVED | REJECTED | NEEDS_REVIEW
+  kycFullName            String    @default("")
+  kycVerifiedAt          DateTime?
+  sanctionsCleared       Boolean   @default(true)
+  telegramChatId         String?
+  telegramHandle         String?
+  telegramLinkCode       String?
+  telegramLinkedAt       DateTime?
+  availableEtbCents      Int       @default(0)
+  bonusEtbCents          Int       @default(0)
+  lockedEtbCents         Int       @default(0)
+  dailyDepositLimitEtb   Int       @default(50000)
+  dailyLossLimitEtb      Int       @default(15000)
+  selfExcludedUntil      DateTime?
+  vipTier                String    @default("BRONZE")
+  defaultLoadout         Json      @default("[]")
+  assignedBanks          Json      @default("[]")
+  telegramOtpHash        String?
+  telegramOtpExpiresAt   DateTime?
+  telegramOtpAttempts    Int       @default(0)
+  rating                 Float     @default(0)
+  rd                     Float     @default(200)
+  volatility             Float     @default(0.06)
+  wins                   Int       @default(0)
+  losses                 Int       @default(0)
+  winStreak              Int       @default(0)
+  bestWinStreak          Int       @default(0)
+  totalHomesClaimed      Int       @default(0)
+  premiumHomesClaimed    Int       @default(0)
+  claimedMilestones      Json      @default("[]")
+  coinBalance            Int       @default(0)
+  inventory              Json      @default("{\"HAMMER\":0,\"SHIELD\":0,\"SWAP\":0,\"BOMB\":0}")
+  ownedCosmetics         Json      @default("[]")
+  equippedCosmetics      Json      @default("{}")
+  activeClanId           String?
+  dailyDonatedCoins      Int       @default(0)
+  wageringRequiredEtb    Float     @default(0)
+  wageringDoneEtb        Float     @default(0)
+  roundsSinceLastDeposit Int       @default(0)
+  depositStrikes         Int       @default(0)
+  depositsFrozen         Boolean   @default(false)
+  knownPayoutAccounts    Json      @default("[]")
+  turnTimingsMs          Json      @default("[]")
+  createdAt              DateTime  @default(now())
+  lastSeenAt             DateTime  @default(now())
+
+  oauthLinks       OAuthLink[]
+  sessions         Session[]
+  ratings          Rating[]
+  streaks          Streak[]
+  wallet           Wallet?
+  ownedCosmeticsRel OwnedCosmetic[]
+  equipped         EquippedCosmetic[]
+  powerUpInventory PowerUpInventory[]
+  territory        TerritoryMapProgress[]
+  geoAttestations  GeoAttestation[]
+  kycRecord        KycRecord?
+  escrowAccount    EscrowAccount?
+  withdrawals      WithdrawalRequest[]
+  sarReports       SarReport[]
+  antiCheatFlags   AntiCheatFlag[]
+  abandonments     AbandonmentFlag[]
+  warnings         WarningFlag[]
+  receipts         DepositReceipt[]
+  notifications    TelegramNotification[]
+  uploadAttempts   UploadAttempt[]
+
+  @@index([email])
+  @@index([deviceId])
+  @@index([ipHash])
+  @@index([countryCode, regionCode])
+}
+
+model OAuthLink {
+  id         String   @id @default(cuid())
+  accountId  String
+  provider   String   // GOOGLE | APPLE
+  providerId String
+  createdAt  DateTime @default(now())
+  account    Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerId])
+  @@index([accountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  accountId    String
+  refreshJti   String   @unique
+  deviceId     String?
+  ipHash       String?
+  revoked      Boolean  @default(false)
+  expiresAt    DateTime
+  createdAt    DateTime @default(now())
+  account      Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([accountId])
+}
+
+// =========================================================================
+// Phase 1 & 2: Matches, Replay, Ratings, Streaks, Gauntlets & Clans
+// =========================================================================
+
+model Match {
+  id            String       @id @default(cuid())
+  roomId        String       @unique
+  gridSize      Int
+  premiumRatio  Float        @default(0.15)
+  seed          String
+  premiumLayout Json
+  playerAId     String
+  playerBId     String
+  playerAScore  Int?
+  playerBScore  Int?
+  winnerId      String?
+  tiebreaker    String?
+  startedAt     DateTime     @default(now())
+  endedAt       DateTime?
+  durationMs    Int?
+  archivedAt    DateTime?
+  meta          Json         @default("{}")
+  events        MatchEvent[]
+
+  @@index([winnerId])
+  @@index([startedAt])
+}
+
+model MatchEvent {
+  id        String   @id @default(cuid())
+  matchId   String
+  seq       Int
+  type      String   // DRAW_LINE | USE_POWERUP | TIMEOUT_AUTO_PLAY | MATCH_ENDED
+  playerId  String?
+  payload   Json
+  signature String?
+  createdAt DateTime @default(now())
+  match     Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@unique([matchId, seq])
+  @@index([matchId, createdAt])
+}
+
+model Season {
+  id        String                 @id @default(cuid())
+  name      String                 @unique
+  startsAt  DateTime
+  endsAt    DateTime
+  isActive  Boolean                @default(false)
+  ratings   Rating[]
+  territory TerritoryMapProgress[]
+}
+
+model Rating {
+  id         String   @id @default(cuid())
+  accountId  String
+  seasonId   String
+  rating     Float    @default(1500)
+  rd         Float    @default(200)
+  volatility Float    @default(0.06)
+  matches    Int      @default(0)
+  updatedAt  DateTime @updatedAt
+  account    Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  season     Season   @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, seasonId])
+}
+
+model Streak {
+  id        String   @id @default(cuid())
+  accountId String
+  type      String   // WIN | HOME
+  count     Int      @default(0)
+  updatedAt DateTime @updatedAt
+  account   Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, type])
+}
+
+model GauntletTemplate {
+  id          String        @id @default(cuid())
+  type        String        // DAILY | WEEKLY
+  name        String
+  boards      Json
+  rewards     Json
+  activeFrom  DateTime
+  activeUntil DateTime
+  runs        GauntletRun[]
+
+  @@index([type, activeFrom])
+}
+
+model GauntletRun {
+  id           String            @id @default(cuid())
+  accountId    String
+  displayName  String            @default("")
+  templateId   String?
+  kind         String            @default("DAILY") // DAILY | WEEKLY
+  dateKey      String            @default("")
+  score        Int               @default(0)
+  durationMs   Int               @default(0)
+  rewardCoins  Int               @default(0)
+  currentBoard Int               @default(0)
+  completed    Boolean           @default(false)
+  startedAt    DateTime          @default(now())
+  completedAt  DateTime?
+  template     GauntletTemplate? @relation(fields: [templateId], references: [id], onDelete: Cascade)
+
+  @@index([accountId, dateKey])
+  @@index([kind, dateKey])
+}
+
+model AbandonmentFlag {
+  id        String   @id @default(cuid())
+  accountId String
+  matchId   String
+  reason    String   // GRACE_EXPIRED | REPEATED_TIMEOUT
+  createdAt DateTime @default(now())
+  account   Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([accountId, createdAt])
+}
+
+model WarningFlag {
+  id        String   @id @default(cuid())
+  accountId String
+  type      String   // TIMEOUT_REPEATED | ABANDONMENT_REPEATED
+  count     Int      @default(1)
+  updatedAt DateTime @updatedAt
+  account   Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, type])
+}
+
+model Clan {
+  id          String             @id @default(cuid())
+  name        String             @unique
+  tag         String             @unique
+  description String?
+  ownerId     String
+  maxMembers  Int                @default(50)
+  weeklyHomes Int                @default(0)
+  coinPool    Int                @default(0)
+  weekKey     String             @default("")
+  membersJson Json               @default("[]")
+  createdAt   DateTime           @default(now())
+  members     ClanMember[]
+  pool        ClanCoinPool?
+  weekly      ClanWeeklyResult[]
+}
+
+model ClanMember {
+  id               String   @id @default(cuid())
+  clanId           String
+  accountId        String
+  role             String   @default("MEMBER") // OWNER | OFFICER | MEMBER
+  homesContributed Int      @default(0)
+  coinsDonated     Int      @default(0)
+  joinedAt         DateTime @default(now())
+  clan             Clan     @relation(fields: [clanId], references: [id], onDelete: Cascade)
+
+  @@unique([clanId, accountId])
+  @@index([accountId])
+}
+
+model ClanCoinPool {
+  id        String            @id @default(cuid())
+  clanId    String            @unique
+  balance   Int               @default(0)
+  updatedAt DateTime          @updatedAt
+  clan      Clan              @relation(fields: [clanId], references: [id], onDelete: Cascade)
+  entries   ClanLedgerEntry[]
+}
+
+model ClanLedgerEntry {
+  id           String       @id @default(cuid())
+  poolId       String
+  clanId       String
+  delta        Int
+  reason       String       // MEMBER_CONTRIBUTION | CLAN_REWARD | DISBAND_REFUND
+  accountId    String?
+  balanceAfter Int
+  createdAt    DateTime     @default(now())
+  pool         ClanCoinPool @relation(fields: [poolId], references: [id], onDelete: Cascade)
+
+  @@index([clanId, createdAt])
+}
+
+model ClanWeeklyResult {
+  id         String   @id @default(cuid())
+  clanId     String
+  weekKey    String
+  totalHomes Int
+  rank       Int
+  bonusCoins Int      @default(0)
+  badgeKey   String?
+  archivedAt DateTime @default(now())
+  clan       Clan     @relation(fields: [clanId], references: [id], onDelete: Cascade)
+
+  @@unique([clanId, weekKey])
+}
+
+// =========================================================================
+// Phase 3: Line Coins Wallet, Cosmetics, Power-Ups, Territory, Audit & Anti-Cheat
+// =========================================================================
+
+model Wallet {
+  id        String        @id @default(cuid())
+  accountId String        @unique
+  balance   Int           @default(0)
+  updatedAt DateTime      @updatedAt
+  account   Account       @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  entries   LedgerEntry[]
+}
+
+model LedgerEntry {
+  id           String    @id @default(cuid())
+  walletId     String
+  accountId    String    @default("")
+  currency     String    @default("COINS") // COINS | ETB
+  bucket       String    @default("available") // available | bonus | locked
+  delta        Float
+  reason       String
+  refId        String?
+  externalId   String?
+  note         String?
+  balanceAfter Float
+  archivedAt   DateTime?
+  createdAt    DateTime  @default(now())
+  wallet       Wallet    @relation(fields: [walletId], references: [id], onDelete: Cascade)
+
+  @@index([walletId, createdAt])
+  @@index([accountId, createdAt])
+}
+
+model Cosmetic {
+  id          String   @id @default(cuid())
+  type        String   // LINE_SKIN | HOME_EFFECT | EMOTE_PACK | BADGE_FRAME | CLAN_BADGE
+  name        String
+  description String?
+  priceCoins  Int
+  rarity      String
+  isActive    Boolean  @default(true)
+  assetPath   String
+  createdAt   DateTime @default(now())
+}
+
+model OwnedCosmetic {
+  id         String   @id @default(cuid())
+  accountId  String
+  cosmeticId String
+  source     String   @default("PURCHASE")
+  acquiredAt DateTime @default(now())
+  account    Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, cosmeticId])
+}
+
+model EquippedCosmetic {
+  id         String  @id @default(cuid())
+  accountId  String
+  cosmeticId String
+  type       String
+  account    Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, type])
+}
+
+model PowerUp {
+  id          String  @id @default(cuid())
+  type        String  @unique // HAMMER | SHIELD | SWAP | BOMB
+  name        String
+  description String
+  isActive    Boolean @default(true)
+}
+
+model PowerUpInventory {
+  id        String  @id @default(cuid())
+  accountId String
+  type      String
+  count     Int     @default(0)
+  account   Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, type])
+}
+
+model PowerUpUsage {
+  id           String   @id @default(cuid())
+  matchId      String
+  accountId    String
+  type         String
+  turnIndex    Int
+  targetEdgeId String?
+  createdAt    DateTime @default(now())
+
+  @@index([matchId])
+}
+
+model TerritoryMapProgress {
+  id                 String   @id @default(cuid())
+  accountId          String
+  seasonId           String
+  homesClaimed       Int      @default(0)
+  premiumHomesClaimed Int     @default(0)
+  claimedMilestones  Json     @default("[]")
+  lastUpdated        DateTime @updatedAt
+  account            Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  season             Season   @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, seasonId])
+}
+
+model TerritorySeasonHistory {
+  id                  String   @id @default(cuid())
+  accountId           String
+  seasonId            String
+  homesClaimed        Int
+  premiumHomesClaimed Int
+  archivedAt          DateTime @default(now())
+}
+
+// Append-only audit log (application DB role: INSERT + SELECT only)
+model AuditEvent {
+  id         String    @id @default(cuid())
+  matchId    String?
+  accountId  String?
+  type       String
+  payload    Json
+  signature  String
+  archivedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([type, createdAt])
+  @@index([matchId])
+  @@index([accountId, createdAt])
+}
+
+model AntiCheatFlag {
+  id          String    @id @default(cuid())
+  accountId   String
+  accountName String    @default("")
+  type        String    @default("COLLUSION") // COLLUSION | BOT | MULTI_ACCOUNT
+  score       Float
+  components  Json
+  status      String    @default("SHADOW") // SHADOW | REVIEW | CONFIRMED | CLEARED
+  reviewedBy  String?
+  reviewNote  String?
+  reviewedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  account     Account   @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+  @@index([accountId])
+}
+
+model BehavioralSignal {
+  id          String   @id @default(cuid())
+  accountId   String
+  type        String   // BCS | CBI | ARI | TURN_TIMING | BOT_SUSPECTED
+  value       Float
+  windowStart DateTime
+  windowEnd   DateTime
+  computedAt  DateTime @default(now())
+
+  @@index([accountId, type, windowStart])
+}
+
+// =========================================================================
+// Phase 4: Geo-Locked Real Money, Super Admin Controls, Escrow, Tournaments, AML
+// =========================================================================
+
+model KycRecord {
+  id           String    @id @default(cuid())
+  accountId    String    @unique
+  provider     String    @default("STRIPE_IDENTITY")
+  providerRef  String    @default("")
+  status       String    @default("PENDING") // PENDING | APPROVED | REJECTED | NEEDS_REVIEW
+  documentType String?
+  fullName     String    @default("")
+  verifiedAt   DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  account      Account   @relation(fields: [accountId], references: [id], onDelete: Cascade)
+}
+
+model GeoAttestation {
+  id                  String   @id @default(cuid())
+  accountId           String
+  displayName         String   @default("")
+  countryCode         String   // ISO 3166-1 alpha-2
+  regionCode          String   @default("ALL")
+  gpsCountryCode      String?
+  timezone            String?
+  timezoneCountryCode String?
+  locale              String?
+  ipHash              String
+  deviceId            String?
+  source              String   @default("HEADER") // HEADER | IPGEO_API | GPS_CROSS_CHECK | SELF_DECLARED_DEV
+  matchStatus         String   @default("VERIFIED") // VERIFIED | MISMATCH | UNVERIFIED
+  mismatchReason      String?
+  vpnSuspected        Boolean  @default(false)
+  attestedAt          DateTime @default(now())
+  expiresAt           DateTime
+  account             Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([accountId, attestedAt])
+  @@index([countryCode, regionCode])
+}
+
+model JurisdictionConfig {
+  id               String   @id @default(cuid())
+  countryCode      String
+  regionCode       String   @default("ALL")
+  label            String
+  legalSignOff     Boolean  @default(false)
+  legalDocRef      String?
+  realMoneyEnabled Boolean  @default(false) // Controlled by SUPER_ADMIN only
+  maxEntryEtb      Int      @default(0)
+  maxEntryCents    Int      @default(0)
+  requiresKyc      Boolean  @default(true)
+  retentionYears   Int      @default(7)
+  updatedBy        String?
+  updatedAt        DateTime @updatedAt
+
+  @@unique([countryCode, regionCode])
+}
+
+model EscrowAccount {
+  id         String   @id @default(cuid())
+  accountId  String   @unique
+  providerId String   @unique
+  status     String   @default("ACTIVE") // ACTIVE | FROZEN | CLOSED
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  account    Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+}
+
+model EscrowTransaction {
+  id            String    @id @default(cuid())
+  accountId     String
+  providerTxnId String    @unique
+  type          String    // ENTRY_DEPOSIT | PRIZE_PAYOUT | REFUND | WITHDRAWAL | RAKE
+  amountCents   Int
+  currency      String    @default("ETB")
+  status        String    // PENDING | SUCCEEDED | FAILED | REVERSED
+  matchId       String?
+  tournamentId  String?
+  payoutId      String?
+  archivedAt    DateTime?
+  createdAt     DateTime  @default(now())
+
+  @@index([accountId, createdAt])
+  @@index([matchId])
+}
+
+model EscrowReconciliation {
+  id                   String   @id @default(cuid())
+  runAt                DateTime @default(now())
+  providerBalanceCents Int
+  ledgerBalanceCents   Int
+  discrepancyCents     Int
+  status               String   // OK | DISCREPANCY
+  notes                String?
+}
+
+model MatchEscrow {
+  id                 String    @id @default(cuid())
+  roomId             String
+  roomCode           String
+  roomTitle          String
+  matchId            String?
+  gridSize           Int
+  maxPlayers         Int
+  entryFeeEtb        Int
+  platformFeePercent Float
+  totalEscrowedEtb   Int
+  platformFeeEtb     Int
+  winnerPrizeEtb     Int
+  status             String    @default("OPEN") // OPEN | IN_PLAY | PENDING_ADMIN_APPROVAL | DISTRIBUTED | REFUNDED | CANCELLED
+  participants       Json
+  winnerAccountId    String?
+  winnerName         String?
+  winnerSeat         String?
+  finalScores        Json?
+  tiebreaker         String?
+  reviewedBy         String?
+  reviewedAt         DateTime?
+  reviewNote         String?
+  createdAt          DateTime  @default(now())
+  startedAt          DateTime?
+  endedAt            DateTime?
+
+  @@index([roomCode])
+  @@index([status])
+}
+
+model TournamentTier {
+  id              String       @id @default(cuid())
+  name            String       @unique // MICRO | STANDARD | HIGH_STAKES
+  entryFeeEtb     Int
+  maxPlayers      Int          @default(10)
+  minPlayers      Int          @default(2)
+  rakePercent     Float        @default(0.15)
+  payoutStructure Json
+  isActive        Boolean      @default(true)
+  minKycRequired  Boolean      @default(true)
+  tournaments     Tournament[]
+}
+
+model Tournament {
+  id           String            @id @default(cuid())
+  tierId       String
+  tierName     String            @default("")
+  entryFeeEtb  Int               @default(0)
+  rakePercent  Float             @default(0.15)
+  status       String            @default("OPEN") // OPEN | IN_PROGRESS | COMPLETED | CANCELLED
+  prizePoolEtb Int               @default(0)
+  rakeEtb      Int               @default(0)
+  entriesJson  Json              @default("[]")
+  leaderboard  Json?
+  reviewedBy   String?
+  startedAt    DateTime?
+  endedAt      DateTime?
+  createdAt    DateTime          @default(now())
+  tier         TournamentTier    @relation(fields: [tierId], references: [id])
+  entries      TournamentEntry[]
+}
+
+model TournamentEntry {
+  id           String     @id @default(cuid())
+  tournamentId String
+  accountId    String
+  displayName  String
+  escrowTxnId  String
+  status       String     @default("PAID") // PAID | REFUNDED | PLAYING | WINNER
+  enteredAt    DateTime   @default(now())
+  tournament   Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+
+  @@unique([tournamentId, accountId])
+}
+
+model WithdrawalRequest {
+  id          String    @id @default(cuid())
+  accountId   String
+  amountCents Int
+  status      String    @default("PENDING") // PENDING | APPROVED | PAID | REJECTED | FAILED
+  reviewNote  String?
+  reviewedBy  String?
+  reviewedAt  DateTime?
+  escrowTxnId String?
+  meta        Json      @default("{}")
+  archivedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  account     Account   @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([accountId, status])
+}
+
+model AmlRule {
+  id          String      @id @default(cuid())
+  name        String      @unique
+  description String
+  type        String      // VELOCITY | STRUCTURING | SANCTIONS | BEHAVIORAL | ROUND_NUMBER
+  config      Json
+  isActive    Boolean     @default(true)
+  severity    String      // LOW | MEDIUM | HIGH | CRITICAL
+  reports     SarReport[]
+}
+
+model SarReport {
+  id          String    @id @default(cuid())
+  accountId   String
+  displayName String    @default("")
+  ruleId      String
+  ruleName    String    @default("")
+  severity    String    @default("MEDIUM")
+  triggerData Json
+  status      String    @default("DRAFT") // DRAFT | SUBMITTED | FILED
+  filedAt     DateTime?
+  archivedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  account     Account   @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  rule        AmlRule   @relation(fields: [ruleId], references: [id])
+
+  @@index([status, createdAt])
+}
+
+model RegulatoryExport {
+  id           String   @id @default(cuid())
+  jurisdiction String
+  periodStart  DateTime
+  periodEnd    DateTime
+  type         String   // TRANSACTIONS | MATCHES | KYC_SUMMARY | SAR_SUMMARY | GEO_COMPLIANCE
+  format       String   @default("CSV")
+  rowCount     Int      @default(0)
+  filePath     String
+  content      String   @default("")
+  generatedBy  String
+  generatedAt  DateTime @default(now())
+
+  @@index([jurisdiction, periodStart])
+}
+
+model FeatureFlag {
+  key       String   @id
+  enabled   Boolean  @default(false)
+  updatedBy String?
+  updatedAt DateTime @updatedAt
+}
+
+// =========================================================================
+// App Configuration, Deposit Receipts, Notifications & Upload Rate-Limit Log
+// =========================================================================
+
+model AppConfig {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}
+
+model DepositReceipt {
+  id              String   @id @default(cuid())
+  accountId       String
+  bankCode        String   @default("")
+  reference       String   @default("")
+  amountEtb       Float    @default(0)
+  status          String   @default("PENDING")
+  storageKind     String   @default("local")
+  storageKey      String   @default("")
+  uploadTimestamp DateTime @default(now())
+  payload         Json
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  account         Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([accountId, createdAt])
+  @@index([status])
+  @@index([reference])
+}
+
+model TelegramNotification {
+  id        String   @id @default(cuid())
+  accountId String?
+  type      String   @default("INFO")
+  message   String   @default("")
+  payload   Json
+  createdAt DateTime @default(now())
+  account   Account? @relation(fields: [accountId], references: [id], onDelete: SetNull)
+
+  @@index([accountId, createdAt])
+}
+
+model UploadAttempt {
+  id        String   @id @default(cuid())
+  accountId String
+  createdAt DateTime @default(now())
+  account   Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([accountId, createdAt])
+}
