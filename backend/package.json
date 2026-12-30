@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "tsx server.ts",
     "build": "prisma generate --schema=./prisma/schema.prisma",
-    "start": "node server.ts",
+    "start": "tsx server.ts",
     "prisma:generate": "prisma generate --schema=./prisma/schema.prisma",
     "prisma:push": "prisma db push --schema=./prisma/schema.prisma"
   },
@@ -27,6 +27,7 @@
     "multer": "^2.5.0",
     "pdf-parse": "^2.4.5",
     "tesseract.js": "^7.0.0",
+    "tsx": "^4.21.0",
     "ws": "^8.23.4"
   },
   "devDependencies": {
@@ -39,7 +40,6 @@
     "@types/pdf-parse": "^1.1.5",
     "@types/ws": "^8.18.2",
     "prisma": "^6.19.3",
-    "tsx": "^4.21.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.6"
   }

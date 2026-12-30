@@ -14,23 +14,59 @@ import type {
   TelegramNotification,
 } from '../game/types';
 
-// Tokens stay in JS memory ONLY (never localStorage or sessionStorage)
-let inMemoryToken: string | null = null;
-let inMemoryRefreshToken: string | null = null;
+// ---------------------------------------------------------------------------
+// Token persistence
+// ---------------------------------------------------------------------------
+// Tokens are kept in memory for fast synchronous access, but are ALSO
+// mirrored to localStorage so a browser refresh does not wipe the session.
+// Without this, `inMemoryToken` reset to null on reload and every subsequent
+// fetch() went out without an Authorization header — surfacing as 401s and
+// "Not authenticated" errors even though the user had just signed in.
+const TOKEN_STORAGE_KEY = 'tetragon_session_token';
+const REFRESH_TOKEN_STORAGE_KEY = 'tetragon_refresh_token';
+
+function readStoredToken(key: string): string | null {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage.getItem(key) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredToken(key: string, value: string | null): void {
+  try {
+    if (typeof window === 'undefined') return;
+    if (value) window.localStorage.setItem(key, value);
+    else window.localStorage.removeItem(key);
+  } catch {
+    // ignore storage quota / private-mode errors
+  }
+}
+
+let inMemoryToken: string | null = readStoredToken(TOKEN_STORAGE_KEY);
+let inMemoryRefreshToken: string | null = readStoredToken(REFRESH_TOKEN_STORAGE_KEY);
 
 export function setSessionToken(token: string | null): void {
   inMemoryToken = token;
+  writeStoredToken(TOKEN_STORAGE_KEY, token);
 }
 
 export function getSessionToken(): string | null {
+  if (!inMemoryToken) {
+    inMemoryToken = readStoredToken(TOKEN_STORAGE_KEY);
+  }
   return inMemoryToken;
 }
 
 export function setRefreshToken(token: string | null): void {
   inMemoryRefreshToken = token;
+  writeStoredToken(REFRESH_TOKEN_STORAGE_KEY, token);
 }
 
 export function getRefreshToken(): string | null {
+  if (!inMemoryRefreshToken) {
+    inMemoryRefreshToken = readStoredToken(REFRESH_TOKEN_STORAGE_KEY);
+  }
   return inMemoryRefreshToken;
 }
 
@@ -290,7 +326,10 @@ function resolveWsUrl(): string {
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
-  if (inMemoryToken) headers.set('Authorization', `Bearer ${inMemoryToken}`);
+  // Read through getSessionToken() so a page refresh that cleared RAM but kept
+  // localStorage still attaches the bearer header.
+  const token = getSessionToken();
+  if (token) headers.set('Authorization', `Bearer ${token}`);
   if (!(init.body instanceof FormData) && init.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
@@ -407,7 +446,8 @@ export const api = {
     }),
   downloadStatementCsv: async () => {
     const headers: Record<string, string> = {};
-    if (inMemoryToken) headers.Authorization = `Bearer ${inMemoryToken}`;
+    const token = getSessionToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
     const apiBase = resolveApiBase();
     const resp = await fetch(`${apiBase}/api/wallet/statement.csv`, { headers });
     if (!resp.ok) throw new Error('Could not export statement CSV.');
@@ -974,7 +1014,10 @@ class RealtimeClient {
   private pendingQueue: Array<{ type: string; payload: Record<string, unknown> }> = [];
 
   connect(): void {
-    if (!inMemoryToken) return;
+    // Read through getSessionToken() so a WebSocket opened after a page
+    // refresh still finds the token that was persisted to localStorage.
+    const token = getSessionToken();
+    if (!token) return;
     if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
       return;
     }
@@ -984,8 +1027,9 @@ class RealtimeClient {
     this.ws = ws;
 
     ws.onopen = () => {
-      if (inMemoryToken) {
-        ws.send(JSON.stringify({ type: 'AUTH', token: inMemoryToken }));
+      const liveToken = getSessionToken();
+      if (liveToken) {
+        ws.send(JSON.stringify({ type: 'AUTH', token: liveToken }));
       }
     };
 
@@ -1014,7 +1058,7 @@ class RealtimeClient {
     ws.onclose = () => {
       this.ws = null;
       this.authenticated = false;
-      if (!this.intentionallyClosed && inMemoryToken) {
+      if (!this.intentionallyClosed && getSessionToken()) {
         this.reconnectTimer = setTimeout(() => this.connect(), 2000);
       }
     };
@@ -1041,7 +1085,7 @@ class RealtimeClient {
       return true;
     }
     // Queue briefly while connecting/authenticating so user actions never drop silently
-    if (inMemoryToken && type !== 'AUTH') {
+    if (getSessionToken() && type !== 'AUTH') {
       this.pendingQueue.push({ type, payload });
       if (this.pendingQueue.length > 25) this.pendingQueue.shift();
       this.connect();

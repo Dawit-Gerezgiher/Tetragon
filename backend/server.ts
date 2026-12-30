@@ -34,6 +34,7 @@ const isProduction =
   process.env.NODE_ENV !== 'development' &&
   (process.env.NODE_ENV === 'production' || Boolean(process.env.K_SERVICE || process.env.K_REVISION));
 
+
 const app = express();
 app.set('trust proxy', 1);
 
