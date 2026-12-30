@@ -12,6 +12,8 @@ import { OnlinePvpArena } from "./pages/OnlinePvpArena";
 import { AuthPanel } from "./components/common/AuthPanel";
 import {
   api,
+  getRefreshToken,
+  getSessionToken,
   realtime,
   setRefreshToken,
   setSessionToken,
@@ -273,6 +275,50 @@ export default function App() {
       .catch(() => undefined)
       .finally(() => setAuthLoaded(true));
   }, []);
+  useEffect(() => {
+    const token = getSessionToken();
+    const refreshTok = getRefreshToken();
+    if (!token && !refreshTok) return;
+  
+    let cancelled = false;
+    async function restoreSession() {
+      try {
+        if (token) {
+          const meRes = await api.me();
+          if (!cancelled) {
+            handleAuthenticated(meRes.account, false);
+          }
+          return;
+        }
+      } catch {
+        // Token may be expired; try refresh token below
+      }
+  
+      if (refreshTok) {
+        try {
+          const refRes = await api.refreshSession(refreshTok);
+          setSessionToken(refRes.token);
+          setRefreshToken(refRes.refreshToken);
+          if (!cancelled) {
+            handleAuthenticated(refRes.account, false);
+          }
+          return;
+        } catch {
+          // Refresh token invalid/expired
+        }
+      }
+  
+      if (!cancelled) {
+        setSessionToken(null);
+        setRefreshToken(null);
+      }
+    }
+  
+    void restoreSession();
+    return () => {
+      cancelled = true;
+    };
+  }, [handleAuthenticated]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
